@@ -251,6 +251,8 @@ const XEM = {
   ctPrep:null, ctById:{}, apCT:true, ctLech:0,   // công thức chỉ tiêu tổng (congthuc.js)
   _resizing:null,
 
+  _phienTimer:null,
+
   async init(){
     // ── Bảo vệ: phải đăng nhập ──
     const sv = UTILS.laySession();
@@ -259,11 +261,21 @@ const XEM = {
 
     document.title = 'Xem báo cáo – ' + (CONFIG.TEN_CO_QUAN||'');
     UTILS.el('sb-name').textContent = this.user.don_vi || this.user.ho_ten || '';
-    UTILS.el('sb-role').textContent = this.user.vai_tro==='admin' ? '⚙️ Quản trị viên' : '👁️ Xem báo cáo';
+    const roleLabel = this.user.vai_tro==='admin' ? '⚙️ Quản trị viên' : '👁️ Xem báo cáo';
+    const tenNguoi = this.user._nguoi_nhap || this.user.ho_ten || '';
+    const hoTenSB = tenNguoi && tenNguoi !== this.user.don_vi ? tenNguoi : '';
+    UTILS.el('sb-role').textContent = hoTenSB ? `${hoTenSB} · ${roleLabel}` : roleLabel;
+
+    if(this.user.vai_tro !== 'admin' && this.user._phien_id){
+      DB.giaHanPhienNhap(this.user.don_vi, this.user._phien_id).catch(()=>{});
+      this._phienTimer = setInterval(()=>{
+        DB.giaHanPhienNhap(this.user.don_vi, this.user._phien_id).catch(()=>{});
+      }, 30000);
+    }
 
     try{
       [this.dsBang, this.allKy] = await Promise.all([
-        this.user.vai_tro==='admin' ? DB.layTatCaBang() : DB.layBangDuocPhep(this.user.id),
+        this.user.vai_tro==='admin' ? DB.layTatCaBang() : DB.layBangDuocPhep(this.user),
         DB.layTatCaKy()   // toàn bộ kỳ, sẽ lọc theo năm ở giao diện
       ]);
     }catch(e){

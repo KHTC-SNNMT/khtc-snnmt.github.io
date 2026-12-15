@@ -14,18 +14,21 @@ const CONFIG = {
   TEN_HE_THONG:  'Báo cáo số liệu định kỳ tháng, quý, năm',
   TEN_CO_QUAN:   'hoạt động ngành Nông nghiệp và Môi trường',
   MAT_KHAU_MAC_DINH: 'snnmt',
+  PHIEN_HET_HAN_GIAY: 180,   // hết hạn khóa phiên nhập nếu mất kết nối quá 3 phút
 
   // Tên bảng DB
   BANG: {
-    DANH_SACH_BANG:  'danh_sach_bang',
-    CHI_TIEU:        'chi_tieu',
-    KY_BAO_CAO:      'ky_bao_cao',
-    TAI_KHOAN:       'tai_khoan',
-    PHAN_QUYEN_BANG: 'phan_quyen_bang',
-    SO_SANH:         'cau_hinh_so_sanh',   // cấu hình cột so sánh (Kỳ A ÷ Kỳ B × 100%)
-    CONG_THUC:       'cong_thuc_chi_tieu',  // công thức chỉ tiêu tổng (chạy sql_cong_thuc_chi_tieu.sql)
-    GSHEET:          'danh_sach_gsheet',    // danh sách Google Sheet nhúng
-    CSDL_PREFIX:     'csdl_',   // + maBang.toLowerCase() → csdl_bang_01, csdl_bang_02...
+    DANH_SACH_BANG:   'danh_sach_bang',
+    CHI_TIEU:         'chi_tieu',
+    KY_BAO_CAO:       'ky_bao_cao',
+    TAI_KHOAN:        'tai_khoan',
+    PHAN_QUYEN_BANG:  'phan_quyen_bang',
+    PHAN_QUYEN_DON_VI:'phan_quyen_don_vi',
+    PHIEN_NHAP:       'phien_nhap_lieu',
+    SO_SANH:          'cau_hinh_so_sanh',   // cấu hình cột so sánh (Kỳ A ÷ Kỳ B × 100%)
+    CONG_THUC:        'cong_thuc_chi_tieu',  // công thức chỉ tiêu tổng (chạy sql_cong_thuc_chi_tieu.sql)
+    GSHEET:           'danh_sach_gsheet',    // danh sách Google Sheet nhúng
+    CSDL_PREFIX:      'csdl_',   // + maBang.toLowerCase() → csdl_bang_01, csdl_bang_02...
   },
 };
 

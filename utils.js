@@ -10,6 +10,20 @@ const UTILS = {
   },
   luuSession(user) { localStorage.setItem('u', JSON.stringify(user)); },
   xoaSession()     { localStorage.removeItem('u'); },
+  taoPhienId() {
+    if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+      return crypto.randomUUID();
+    }
+    return 'p_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 10);
+  },
+  escHtml(s) {
+    return String(s ?? '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
+  },
 
   // ── TOAST ───────────────────────────────────────────────
   _toastTimer: null,

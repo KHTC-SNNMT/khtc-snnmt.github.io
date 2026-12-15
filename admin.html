@@ -218,7 +218,8 @@ table.ct-tbl tr.tr-locked{opacity:.55}
     <p>Mật khẩu mặc định: <strong id="mk-mac-admin"></strong></p>
     <div class="mrow">
       <div class="fg"><label>Tên đơn vị / phòng ban</label>
-        <input class="inp" id="tk-donvi" placeholder="Chi cục Thủy sản"></div>
+        <input class="inp" id="tk-donvi" list="dl-tk-donvi" autocomplete="off" placeholder="Chi cục Thủy sản">
+        <datalist id="dl-tk-donvi"></datalist></div>
       <div class="fg"><label>Họ tên người phụ trách</label>
         <input class="inp" id="tk-hoten" placeholder="Nguyễn Văn A"></div>
       <div class="fg"><label>Email (tuỳ chọn)</label>
@@ -337,7 +338,8 @@ function closeSidebar(){
   document.getElementById('sb-overlay')?.classList.remove('on');
 }
 
-let user=null, dsKy=[], dsTK=[], dsBang=[], editKyId=null, editTKId=null, pqTKId=null;
+let user=null, dsKy=[], dsTK=[], dsBang=[], editKyId=null, editTKId=null, pqDonVi=null, pqEditorIds=[];
+let _dsDonViPQ=[], _dsDonViMoKhoa=[];
 let sortCol='', sortDir=1; // sort kỳ báo cáo
 let dsSoSanh=[], coBangSoSanh=true; // cấu hình cột so sánh (Kỳ A ÷ Kỳ B × 100%)
 
@@ -347,7 +349,10 @@ window.addEventListener('load', async () => {
   if (!sv) { alert('Vui lòng đăng nhập từ trang chính!'); window.close(); return; }
   user = sv;
   document.getElementById('sb-name').textContent = user.don_vi;
-  document.getElementById('sb-role').textContent = user.vai_tro==='admin'?'⚙️ Quản trị viên':'✏️ Người nhập liệu';
+  const roleLabel = user.vai_tro==='admin'?'⚙️ Quản trị viên':'✏️ Người nhập liệu';
+  const tenNguoi = user._nguoi_nhap || user.ho_ten || '';
+  const hoTenSB = tenNguoi && tenNguoi !== user.don_vi ? tenNguoi : '';
+  document.getElementById('sb-role').textContent = hoTenSB ? `${hoTenSB} · ${roleLabel}` : roleLabel;
   document.getElementById('mk-mac-admin').textContent = CONFIG.MAT_KHAU_MAC_DINH;
 
   if (user.vai_tro === 'admin') {
@@ -705,6 +710,15 @@ const ADMIN = {
     editTKId = id;
     const r = id ? dsTK.find(x=>x.id===id) : null;
     document.getElementById('tk-modal-title').textContent = r ? 'Sửa tài khoản' : 'Thêm tài khoản';
+    const dl = document.getElementById('dl-tk-donvi');
+    if (dl) {
+      const dvMap = new Map();
+      dsTK.forEach(x => {
+        const d = (x.don_vi || '').trim();
+        if (d && !dvMap.has(d.toLowerCase())) dvMap.set(d.toLowerCase(), d);
+      });
+      dl.innerHTML = [...dvMap.values()].map(d => `<option value="${UTILS.escHtml(d)}">`).join('');
+    }
     document.getElementById('tk-donvi').value   = r?.don_vi   || '';
     document.getElementById('tk-hoten').value   = r?.ho_ten   || '';
     document.getElementById('tk-email').value   = r?.email    || '';
@@ -721,22 +735,51 @@ const ADMIN = {
     const err = document.getElementById('err-tk');
     err.textContent = '';
     if (!dv||!ht) { err.textContent='Vui lòng điền đơn vị và họ tên!'; return; }
-    const row = { don_vi:dv, ho_ten:ht, email:em||null, vai_tro:vt };
+    const cungDV = dsTK.find(x =>
+      x.id !== editTKId &&
+      (x.don_vi||'').trim().toLowerCase() === dv.toLowerCase()
+    );
+    const dvChuan = cungDV ? cungDV.don_vi.trim() : dv;
+    const trung = dsTK.find(x =>
+      x.id !== editTKId &&
+      (x.don_vi||'').trim().toLowerCase() === dvChuan.toLowerCase() &&
+      (x.ho_ten||'').trim().toLowerCase() === ht.toLowerCase()
+    );
+    if (trung) {
+      err.textContent = `❌ Tài khoản "${ht}" thuộc đơn vị "${dvChuan}" đã tồn tại!`;
+      return;
+    }
+    const oldRow = editTKId ? dsTK.find(x=>x.id===editTKId) : null;
+    const oldDV = (oldRow?.don_vi || '').trim();
+    const row = { don_vi:dvChuan, ho_ten:ht, email:em||null, vai_tro:vt };
     try {
-      if (editTKId) await DB.suaTaiKhoan(editTKId, row);
-      else await DB.themTaiKhoan({...row, mat_khau:CONFIG.MAT_KHAU_MAC_DINH, trang_thai:true});
+      if (editTKId) {
+        await DB.suaTaiKhoan(editTKId, row);
+        if (oldDV && oldDV.toLowerCase() !== dvChuan.toLowerCase()) {
+          const conNguoiKhac = dsTK.some(x => x.id !== editTKId && (x.don_vi||'').trim().toLowerCase() === oldDV.toLowerCase());
+          if (!conNguoiKhac) {
+            try { await DB.doiTenDonViPhanQuyen(oldDV, dvChuan); } catch(e2) { console.warn('doiTenDonViPhanQuyen:', e2); }
+          }
+        }
+      } else {
+        await DB.themTaiKhoan({...row, mat_khau:CONFIG.MAT_KHAU_MAC_DINH, trang_thai:true});
+      }
       UTILS.dongModal('modal-tk');
       toast('✅ Đã lưu tài khoản!');
       await hienTaiKhoan();
-    } catch(e) { err.textContent='Lỗi: '+e.message; }
+    } catch(e) {
+      err.textContent = (e.message?.includes('duplicate') || e.message?.includes('unique'))
+        ? '❌ Bị trùng khóa trong CSDL. Nếu thêm nhiều tài khoản cùng đơn vị, hãy chạy file sql_phan_quyen_don_vi_va_phien_nhap.sql trong Supabase SQL Editor.'
+        : 'Lỗi: '+e.message;
+    }
   },
 
   async luuPQ() {
     const checked = dsBang.filter(b=>document.getElementById('pq-'+b.bang)?.checked).map(b=>b.bang);
     try {
-      await DB.luuPhanQuyen(pqTKId, checked);
+      await DB.luuPhanQuyenDonVi(pqDonVi, checked, pqEditorIds);
       UTILS.dongModal('modal-pq');
-      toast('✅ Đã lưu phân quyền!');
+      toast('✅ Đã lưu phân quyền đơn vị!');
       await hienPhanQuyen();
     } catch(e) { toast('Lỗi: '+e.message,'er'); }
   },
@@ -747,12 +790,34 @@ function xoaKy(ma) {
     async()=>{try{await DB.xoaKy(ma);toast('✅ Đã xoá!');await hienKyBaoCao();}catch(e){toast('Lỗi: '+e.message,'er')}});
 }
 
+function _phienConHieuLuc(p) {
+  if (!p || !p.lan_cuoi) return false;
+  const ageMs = Date.now() - new Date(p.lan_cuoi).getTime();
+  return ageMs <= (CONFIG.PHIEN_HET_HAN_GIAY || 180) * 1000;
+}
+
+function _bannerCaiSqlPhanQuyen() {
+  return `<div class="card" style="background:#fffbeb;border:1px solid #f59e0b;margin-bottom:12px">
+    <div style="padding:12px 16px;font-size:12.5px;color:#92400e;line-height:1.6">
+      ⚠️ <b>Chưa cài đặt bảng phân quyền đơn vị &amp; khóa phiên nhập liệu</b> trong Supabase.<br>
+      Hãy mở file <b class="mono">sql_phan_quyen_don_vi_va_phien_nhap.sql</b>, dán vào <b>Supabase → SQL Editor</b> và chạy một lần để bật đầy đủ tính năng nhiều người nhập cùng đơn vị và khóa phiên chống nhập đè.
+    </div>
+  </div>`;
+}
+
 // ── TÀI KHOẢN ──
 async function hienTaiKhoan() {
   setAct('ni-tk');
   document.getElementById('topbar-t').textContent = 'Quản lý tài khoản';
-  await loadTK();
+  const [, phienRes] = await Promise.all([loadTK(), DB.layTatCaPhienNhap()]);
+  _dsDonViMoKhoa = [];
+  const phienByTkId = {};
+  (phienRes.rows || []).forEach(p => {
+    if (_phienConHieuLuc(p)) phienByTkId[p.tai_khoan_id] = p;
+  });
+
   document.getElementById('content').innerHTML = `
+    ${phienRes.chuaCoBang ? _bannerCaiSqlPhanQuyen() : ''}
     <div class="card">
       <div class="card-head">
         <h3>👤 Tài khoản <span style="font-size:12px;font-weight:400;color:var(--g4)">(${dsTK.length})</span></h3>
@@ -766,74 +831,176 @@ async function hienTaiKhoan() {
             <th style="text-align:center">Trạng thái</th>
             <th style="text-align:center">Mật khẩu</th><th></th>
           </tr></thead>
-          <tbody>${dsTK.map(r=>`<tr>
-            <td><strong>${r.don_vi}</strong></td>
-            <td>${r.ho_ten}</td>
-            <td class="mono" style="font-size:11px">${r.email||'--'}</td>
-            <td style="text-align:center"><span class="badge ${r.vai_tro==='admin'?'blue':'green'}">${r.vai_tro==='admin'?'⚙️ Admin':'✏️ Editor'}</span></td>
-            <td style="text-align:center">
-              <label class="sw-wrap" style="justify-content:center">
-                <label class="sw"><input type="checkbox" ${r.trang_thai?'checked':''}
-                  onchange="toggleTK(${r.id},'trang_thai',this.checked)">
-                  <span class="sw-slider"></span></label>
-                <span class="sw-lbl">${r.trang_thai?'Hoạt động':'Khoá'}</span>
-              </label>
-            </td>
-            <td style="text-align:center">
-              <span class="badge ${!r.mat_khau||r.mat_khau===CONFIG.MAT_KHAU_MAC_DINH?'gray':'green'}">
-                ${!r.mat_khau||r.mat_khau===CONFIG.MAT_KHAU_MAC_DINH?'🔑 Mặc định':'✅ Đã đổi'}</span>
-              ${r.id!==user.id?`<button class="btn ghost" style="margin-left:4px;padding:3px 8px;font-size:11px" onclick="resetPass(${r.id},'${r.don_vi}')">Reset</button>`:''}
-            </td>
-            <td style="white-space:nowrap">
-              <button class="btn ghost" style="margin-right:3px" onclick="ADMIN.moModalTK(${r.id})">✏️</button>
-              ${r.id!==user.id?`<button class="btn danger" onclick="xoaTK(${r.id},'${r.don_vi}')">🗑</button>`:''}
-            </td>
-          </tr>`).join('')}</tbody>
-        </table>
-      </div>
-    </div>`;
-}
-
-async function toggleTK(id,col,val){const u={};u[col]=val;await DB.suaTaiKhoan(id,u);toast('✅');await loadTK();await hienTaiKhoan();}
-function resetPass(id,dv){UTILS.xacNhan('Reset mật khẩu',`Reset mật khẩu <strong>${dv}</strong> về <strong>${CONFIG.MAT_KHAU_MAC_DINH}</strong>?`,async()=>{await DB.suaTaiKhoan(id,{mat_khau:CONFIG.MAT_KHAU_MAC_DINH});toast('✅ Đã reset!');await hienTaiKhoan();})}
-function xoaTK(id,dv){UTILS.xacNhan('Xoá tài khoản',`Xoá <strong>${dv}</strong>?`,async()=>{await DB.xoaTaiKhoan(id);toast('✅ Đã xoá!');await hienTaiKhoan();})}
-
-// ── PHÂN QUYỀN ──
-async function hienPhanQuyen() {
-  setAct('ni-pq');
-  document.getElementById('topbar-t').textContent = 'Phân quyền nhập liệu';
-  await Promise.all([loadTK(), loadBang()]);
-  const pqAll = await DB.layTatCaPhanQuyen();
-  const editors = dsTK.filter(r=>r.vai_tro==='editor');
-  document.getElementById('content').innerHTML = `
-    <div class="card">
-      <div class="card-head"><h3>🔑 Phân quyền bảng nhập liệu</h3></div>
-      <div style="overflow-x:auto">
-        <table class="dt">
-          <thead><tr><th>Đơn vị</th><th>Người phụ trách</th><th>Bảng được nhập</th><th></th></tr></thead>
-          <tbody>${editors.map(r=>{
-            const pq=(pqAll||[]).filter(p=>p.tai_khoan_id===r.id).map(p=>p.bang);
-            const tenBangs=pq.map(mb=>dsBang.find(b=>b.bang===mb)?.ten_bang||mb);
-            return`<tr>
-              <td><strong>${r.don_vi}</strong></td><td>${r.ho_ten}</td>
-              <td>${tenBangs.length?tenBangs.map(t=>`<span class="badge green" style="margin:2px">${t}</span>`).join(''):'<span style="color:var(--g4);font-size:12px">Chưa phân công</span>'}</td>
-              <td><button class="btn ghost" onclick="moModalPQ(${r.id},'${r.don_vi}')">✏️ Sửa</button></td>
+          <tbody>${dsTK.map(r => {
+            const pAct = phienByTkId[r.id];
+            let lockHtml = '';
+            if (pAct) {
+              const mkIdx = _dsDonViMoKhoa.length;
+              _dsDonViMoKhoa.push(pAct.don_vi);
+              lockHtml = `<div style="margin-top:4px;display:flex;align-items:center;gap:4px;flex-wrap:wrap">
+                <span class="badge yellow" title="Cập nhật lúc ${new Date(pAct.lan_cuoi).toLocaleTimeString('vi-VN')}">🟢 Đang nhập liệu</span>
+                <button class="btn yellow" style="padding:2px 7px;font-size:11px" onclick="moKhoaPhien(${mkIdx},'tk')">🔓 Mở khóa</button>
+              </div>`;
+            }
+            return `<tr>
+              <td><strong>${UTILS.escHtml(r.don_vi)}</strong></td>
+              <td><div>${UTILS.escHtml(r.ho_ten)}</div>${lockHtml}</td>
+              <td class="mono" style="font-size:11px">${UTILS.escHtml(r.email||'--')}</td>
+              <td style="text-align:center"><span class="badge ${r.vai_tro==='admin'?'blue':'green'}">${r.vai_tro==='admin'?'⚙️ Admin':'✏️ Editor'}</span></td>
+              <td style="text-align:center">
+                <label class="sw-wrap" style="justify-content:center">
+                  <label class="sw"><input type="checkbox" ${r.trang_thai?'checked':''}
+                    onchange="toggleTK(${r.id},'trang_thai',this.checked)">
+                    <span class="sw-slider"></span></label>
+                  <span class="sw-lbl">${r.trang_thai?'Hoạt động':'Khoá'}</span>
+                </label>
+              </td>
+              <td style="text-align:center">
+                <span class="badge ${!r.mat_khau||r.mat_khau===CONFIG.MAT_KHAU_MAC_DINH?'gray':'green'}">
+                  ${!r.mat_khau||r.mat_khau===CONFIG.MAT_KHAU_MAC_DINH?'🔑 Mặc định':'✅ Đã đổi'}</span>
+                ${r.id!==user.id?`<button class="btn ghost" style="margin-left:4px;padding:3px 8px;font-size:11px" onclick="resetPass(${r.id})">Reset</button>`:''}
+              </td>
+              <td style="white-space:nowrap">
+                <button class="btn ghost" style="margin-right:3px" onclick="ADMIN.moModalTK(${r.id})">✏️</button>
+                ${r.id!==user.id?`<button class="btn danger" onclick="xoaTK(${r.id})">🗑</button>`:''}
+              </td>
             </tr>`;
           }).join('')}</tbody>
         </table>
       </div>
     </div>`;
 }
-async function moModalPQ(id,donVi){
-  pqTKId=id;
-  document.getElementById('pq-title').textContent='Phân quyền: '+donVi;
-  document.getElementById('pq-sub').textContent='Chọn bảng được phép nhập liệu:';
-  const pq=await DB.layPhanQuyen(id);
+
+async function toggleTK(id,col,val){
+  const u={};u[col]=val;
+  await DB.suaTaiKhoan(id,u);
+  if (col==='trang_thai' && !val) {
+    const r = dsTK.find(x=>x.id===id);
+    if (r) {
+      try {
+        const ph = await DB.layTatCaPhienNhap();
+        if ((ph.rows||[]).some(p=>p.tai_khoan_id===id)) {
+          await DB.huyPhienNhap(r.don_vi, null);
+        }
+      } catch {}
+    }
+  }
+  toast('✅');
+  await loadTK();
+  await hienTaiKhoan();
+}
+function resetPass(id){
+  const r = dsTK.find(x=>x.id===id);
+  if (!r) return;
+  UTILS.xacNhan('Reset mật khẩu',`Reset mật khẩu của <strong>${UTILS.escHtml(r.ho_ten)}</strong> (${UTILS.escHtml(r.don_vi)}) về <strong>${UTILS.escHtml(CONFIG.MAT_KHAU_MAC_DINH)}</strong>?`,async()=>{
+    await DB.suaTaiKhoan(id,{mat_khau:CONFIG.MAT_KHAU_MAC_DINH});
+    toast('✅ Đã reset!');
+    await hienTaiKhoan();
+  });
+}
+function xoaTK(id){
+  const r = dsTK.find(x=>x.id===id);
+  if (!r) return;
+  UTILS.xacNhan('Xoá tài khoản',`Xoá tài khoản <strong>${UTILS.escHtml(r.ho_ten)}</strong> (${UTILS.escHtml(r.don_vi)})?`,async()=>{
+    await DB.xoaTaiKhoan(id);
+    try {
+      const ph = await DB.layTatCaPhienNhap();
+      if ((ph.rows||[]).some(p=>p.tai_khoan_id===id)) {
+        await DB.huyPhienNhap(r.don_vi, null);
+      }
+    } catch {}
+    toast('✅ Đã xoá!');
+    await hienTaiKhoan();
+  });
+}
+function moKhoaPhien(idx, fromPage='tk') {
+  const dv = _dsDonViMoKhoa[idx];
+  if (!dv) return;
+  UTILS.xacNhan('Mở khóa phiên nhập liệu', `Giải phóng quyền nhập liệu đang giữ của đơn vị <strong>${UTILS.escHtml(dv)}</strong>?`, async () => {
+    try {
+      await DB.huyPhienNhap(dv, null);
+      toast('✅ Đã mở khóa phiên nhập liệu!');
+      if (fromPage === 'pq') await hienPhanQuyen();
+      else await hienTaiKhoan();
+    } catch(e) { toast('Lỗi: '+e.message,'er'); }
+  });
+}
+
+// ── PHÂN QUYỀN ──
+async function hienPhanQuyen() {
+  setAct('ni-pq');
+  document.getElementById('topbar-t').textContent = 'Phân quyền nhập liệu';
+  const [, , pqRes, phienRes] = await Promise.all([
+    loadTK(),
+    loadBang(),
+    DB.layTatCaPhanQuyenDonVi(),
+    DB.layTatCaPhienNhap(),
+  ]);
+  const editors = dsTK.filter(r=>r.vai_tro==='editor');
+  const phienByDV = {};
+  (phienRes.rows || []).forEach(p => {
+    if (_phienConHieuLuc(p)) phienByDV[(p.don_vi||'').trim().toLowerCase()] = p;
+  });
+
+  const dvMap = new Map();
+  editors.forEach(r => {
+    const dv = (r.don_vi || '').trim();
+    const key = dv.toLowerCase();
+    if (!dvMap.has(key)) dvMap.set(key, { don_vi: dv, accounts: [], activePhien: phienByDV[key] || null });
+    dvMap.get(key).accounts.push(r);
+  });
+  _dsDonViPQ = [...dvMap.values()];
+  _dsDonViMoKhoa = [];
+
+  const pqRows = pqRes.rows || [];
+  document.getElementById('content').innerHTML = `
+    ${(pqRes.chuaCoBang || phienRes.chuaCoBang) ? _bannerCaiSqlPhanQuyen() : ''}
+    <div class="card">
+      <div class="card-head"><h3>🔑 Phân quyền bảng nhập liệu theo đơn vị</h3></div>
+      <div style="overflow-x:auto">
+        <table class="dt">
+          <thead><tr><th>Đơn vị</th><th>Tài khoản nhập liệu</th><th>Bảng được nhập</th><th></th></tr></thead>
+          <tbody>${_dsDonViPQ.map((u, idx) => {
+            const key = u.don_vi.toLowerCase();
+            const pq = pqRows.filter(p=>(p.don_vi||'').trim().toLowerCase()===key).map(p=>p.bang);
+            const uniqPq = [...new Set(pq)];
+            const tenBangs = uniqPq.map(mb=>dsBang.find(b=>b.bang===mb)?.ten_bang||mb);
+            const accHtml = u.accounts.map(a =>
+              `<div style="margin:2px 0">• ${UTILS.escHtml(a.ho_ten)}${a.trang_thai===false?' <span class="badge red">Khoá</span>':''}</div>`
+            ).join('');
+            let lockHtml = '';
+            if (u.activePhien) {
+              const mkIdx = _dsDonViMoKhoa.length;
+              _dsDonViMoKhoa.push(u.don_vi);
+              lockHtml = `<div style="margin-top:4px;display:flex;align-items:center;gap:4px;flex-wrap:wrap">
+                <span class="badge yellow">🟢 Đang nhập: ${UTILS.escHtml(u.activePhien.ho_ten)}</span>
+                <button class="btn yellow" style="padding:2px 7px;font-size:11px" onclick="moKhoaPhien(${mkIdx},'pq')">🔓 Mở khóa</button>
+              </div>`;
+            }
+            return `<tr>
+              <td><strong>${UTILS.escHtml(u.don_vi)}</strong></td>
+              <td>${accHtml}${lockHtml}</td>
+              <td>${tenBangs.length?tenBangs.map(t=>`<span class="badge green" style="margin:2px">${UTILS.escHtml(t)}</span>`).join(''):'<span style="color:var(--g4);font-size:12px">Chưa phân công</span>'}</td>
+              <td><button class="btn ghost" onclick="moModalPQ(${idx})">✏️ Sửa</button></td>
+            </tr>`;
+          }).join('')}</tbody>
+        </table>
+      </div>
+    </div>`;
+}
+async function moModalPQ(idx){
+  const u = _dsDonViPQ[idx];
+  if (!u) return;
+  pqDonVi = u.don_vi;
+  pqEditorIds = u.accounts.map(a=>a.id);
+  document.getElementById('pq-title').textContent='Phân quyền đơn vị: '+pqDonVi;
+  document.getElementById('pq-sub').textContent=`Chọn bảng được phép nhập liệu (áp dụng cho ${u.accounts.length} tài khoản của đơn vị):`;
+  const pq=await DB.layPhanQuyenDonVi(pqDonVi, pqEditorIds);
   document.getElementById('pq-list').innerHTML=dsBang.map(b=>`
     <label style="display:flex;align-items:center;gap:8px;cursor:pointer;padding:7px 0;border-bottom:1px solid var(--g2)">
       <input type="checkbox" id="pq-${b.bang}" ${pq.includes(b.bang)?'checked':''}
         style="width:15px;height:15px;accent-color:var(--xc)">
-      <span><strong>${b.ten_bang}</strong> <span style="font-size:11px;color:var(--g4)">${b.don_vi_bao_cao||''}</span></span>
+      <span><strong>${UTILS.escHtml(b.ten_bang)}</strong> <span style="font-size:11px;color:var(--g4)">${UTILS.escHtml(b.don_vi_bao_cao||'')}</span></span>
     </label>`).join('');
   UTILS.moModal('modal-pq');
 }
@@ -1708,7 +1875,8 @@ function hienDoiPass() {
       <div class="card">
         <div class="card-head"><h3>🔐 Đổi mật khẩu</h3></div>
         <div class="form-grid" style="grid-template-columns:1fr">
-          <div class="fg"><label>Đơn vị</label><input class="inp" value="${user.don_vi}" disabled style="background:var(--g1)"></div>
+          <div class="fg"><label>Đơn vị</label><input class="inp" value="${UTILS.escHtml(user.don_vi)}" disabled style="background:var(--g1)"></div>
+          <div class="fg"><label>Họ tên</label><input class="inp" value="${UTILS.escHtml(user.ho_ten||user._nguoi_nhap||'')}" disabled style="background:var(--g1)"></div>
           <div class="fg"><label>Mật khẩu hiện tại</label><input class="inp" type="password" id="dp-cu" placeholder="••••••••"></div>
           <div class="fg"><label>Mật khẩu mới (≥4 ký tự)</label><input class="inp" type="password" id="dp-moi" placeholder="••••••••"></div>
           <div class="fg"><label>Nhập lại mật khẩu mới</label><input class="inp" type="password" id="dp-moi2" placeholder="••••••••"></div>

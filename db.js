@@ -7,13 +7,20 @@ const sb = supabase.createClient(CONFIG.SUPABASE_URL, CONFIG.SUPABASE_KEY);
 
 const DB = {
 
+  _laLoiChuaCoBang(err) {
+    if (!err) return false;
+    const code = String(err.code || '');
+    if (['42P01', '42883', 'PGRST205', 'PGRST202'].includes(code)) return true;
+    return /does not exist|Could not find/i.test(err.message || '');
+  },
+
   // ── TÀI KHOẢN ──────────────────────────────────────────
   async layDanhSachTaiKhoan() {
     const { data, error } = await sb
       .from(CONFIG.BANG.TAI_KHOAN)
       .select('id, ho_ten, don_vi, vai_tro, mat_khau, trang_thai')
       .eq('trang_thai', true)
-      .order('vai_tro').order('don_vi');
+      .order('vai_tro').order('don_vi').order('ho_ten');
     if (error) throw error;
     return data || [];
   },
@@ -23,7 +30,7 @@ const DB = {
       .from(CONFIG.BANG.TAI_KHOAN)
       .select('*')
       .neq('an_khoi_admin', true)
-      .order('vai_tro').order('don_vi');
+      .order('vai_tro').order('don_vi').order('ho_ten');
     if (error) throw error;
     return data || [];
   },
@@ -67,12 +74,49 @@ const DB = {
     return data || [];
   },
 
-  async layBangDuocPhep(taiKhoanId) {
-    const { data: pq, error } = await sb
-      .from(CONFIG.BANG.PHAN_QUYEN_BANG)
-      .select('bang').eq('tai_khoan_id', taiKhoanId);
-    if (error) throw error;
-    const maBangs = (pq || []).map(r => r.bang);
+  async layBangDuocPhep(taiKhoanOrId, donVi = null) {
+    const dvRaw = typeof taiKhoanOrId === 'object' && taiKhoanOrId !== null
+      ? taiKhoanOrId.don_vi
+      : donVi;
+    const dv = String(dvRaw || '').trim();
+    const tkId = typeof taiKhoanOrId === 'object' && taiKhoanOrId !== null
+      ? taiKhoanOrId.id
+      : taiKhoanOrId;
+
+    let maBangs = null;
+    if (CONFIG.BANG.PHAN_QUYEN_DON_VI && dv) {
+      const { data: pqdv, error: eDv } = await sb
+        .from(CONFIG.BANG.PHAN_QUYEN_DON_VI)
+        .select('bang')
+        .eq('don_vi', dv);
+      if (!eDv) {
+        maBangs = [...new Set((pqdv || []).map(r => r.bang))];
+      } else if (!this._laLoiChuaCoBang(eDv)) {
+        throw eDv;
+      }
+    }
+
+    // Fallback về phan_quyen_bang nếu chưa chạy SQL tạo bảng phan_quyen_don_vi
+    if (maBangs === null) {
+      let ids = tkId != null ? [tkId] : [];
+      if (dv) {
+        const { data: tkCungDV, error: eTk } = await sb
+          .from(CONFIG.BANG.TAI_KHOAN)
+          .select('id')
+          .eq('don_vi', dv);
+        if (!eTk && tkCungDV && tkCungDV.length) {
+          ids = tkCungDV.map(r => r.id);
+        }
+      }
+      if (!ids.length) return [];
+      const { data: pq, error } = await sb
+        .from(CONFIG.BANG.PHAN_QUYEN_BANG)
+        .select('bang')
+        .in('tai_khoan_id', ids);
+      if (error) throw error;
+      maBangs = [...new Set((pq || []).map(r => r.bang))];
+    }
+
     if (!maBangs.length) return [];
     const { data, error: e2 } = await sb
       .from(CONFIG.BANG.DANH_SACH_BANG)
@@ -314,5 +358,189 @@ const DB = {
         .insert(dsBang.map(mb => ({ tai_khoan_id: taiKhoanId, bang: mb })));
       if (error) throw error;
     }
+  },
+
+  // ── PHÂN QUYỀN THEO ĐƠN VỊ ─────────────────────────────
+  async layTatCaPhanQuyenDonVi() {
+    if (CONFIG.BANG.PHAN_QUYEN_DON_VI) {
+      const { data, error } = await sb
+        .from(CONFIG.BANG.PHAN_QUYEN_DON_VI)
+        .select('*');
+      if (!error) return { rows: data || [], chuaCoBang: false };
+      if (!this._laLoiChuaCoBang(error)) throw error;
+    }
+    const [pqCu, dsTK] = await Promise.all([
+      this.layTatCaPhanQuyen(),
+      this.layTatCaTaiKhoan(),
+    ]);
+    const tkById = {};
+    (dsTK || []).forEach(t => { tkById[t.id] = t; });
+    const seen = new Set();
+    const rows = [];
+    (pqCu || []).forEach(p => {
+      const dv = String(tkById[p.tai_khoan_id]?.don_vi || '').trim();
+      if (!dv) return;
+      const k = dv + '|' + p.bang;
+      if (seen.has(k)) return;
+      seen.add(k);
+      rows.push({ don_vi: dv, bang: p.bang });
+    });
+    return { rows, chuaCoBang: true };
+  },
+
+  async layPhanQuyenDonVi(donVi, dsTaiKhoanIds = []) {
+    const dv = String(donVi || '').trim();
+    if (CONFIG.BANG.PHAN_QUYEN_DON_VI && dv) {
+      const { data, error } = await sb
+        .from(CONFIG.BANG.PHAN_QUYEN_DON_VI)
+        .select('bang')
+        .eq('don_vi', dv);
+      if (!error) return [...new Set((data || []).map(r => r.bang))];
+      if (!this._laLoiChuaCoBang(error)) throw error;
+    }
+    if (!dsTaiKhoanIds || !dsTaiKhoanIds.length) return [];
+    const { data, error } = await sb
+      .from(CONFIG.BANG.PHAN_QUYEN_BANG)
+      .select('bang')
+      .in('tai_khoan_id', dsTaiKhoanIds);
+    if (error) throw error;
+    return [...new Set((data || []).map(r => r.bang))];
+  },
+
+  async luuPhanQuyenDonVi(donVi, dsBang, dsTaiKhoanIds = []) {
+    const dv = String(donVi || '').trim();
+    const uniqBangs = [...new Set(dsBang || [])];
+    let daLuuBangMoi = false;
+    if (CONFIG.BANG.PHAN_QUYEN_DON_VI && dv) {
+      const { error: delErr } = await sb
+        .from(CONFIG.BANG.PHAN_QUYEN_DON_VI)
+        .delete()
+        .eq('don_vi', dv);
+      if (!delErr) {
+        if (uniqBangs.length) {
+          const { error: insErr } = await sb
+            .from(CONFIG.BANG.PHAN_QUYEN_DON_VI)
+            .insert(uniqBangs.map(mb => ({ don_vi: dv, bang: mb })));
+          if (insErr) throw insErr;
+        }
+        daLuuBangMoi = true;
+      } else if (!this._laLoiChuaCoBang(delErr)) {
+        throw delErr;
+      }
+    }
+    if (!daLuuBangMoi && dsTaiKhoanIds && dsTaiKhoanIds.length) {
+      const { error: d2 } = await sb
+        .from(CONFIG.BANG.PHAN_QUYEN_BANG)
+        .delete()
+        .in('tai_khoan_id', dsTaiKhoanIds);
+      if (d2) throw d2;
+      if (uniqBangs.length) {
+        const rows = [];
+        dsTaiKhoanIds.forEach(id => {
+          uniqBangs.forEach(mb => rows.push({ tai_khoan_id: id, bang: mb }));
+        });
+        const { error: i2 } = await sb
+          .from(CONFIG.BANG.PHAN_QUYEN_BANG)
+          .insert(rows);
+        if (i2) throw i2;
+      }
+    }
+  },
+
+  async doiTenDonViPhanQuyen(donViCu, donViMoi) {
+    const cu = String(donViCu || '').trim();
+    const moi = String(donViMoi || '').trim();
+    if (!CONFIG.BANG.PHAN_QUYEN_DON_VI || !cu || !moi || cu === moi) return;
+    const { data, error } = await sb
+      .from(CONFIG.BANG.PHAN_QUYEN_DON_VI)
+      .select('bang')
+      .eq('don_vi', cu);
+    if (error) {
+      if (this._laLoiChuaCoBang(error)) return;
+      throw error;
+    }
+    const bangs = [...new Set((data || []).map(r => r.bang))];
+    if (bangs.length) {
+      const { error: upErr } = await sb
+        .from(CONFIG.BANG.PHAN_QUYEN_DON_VI)
+        .upsert(
+          bangs.map(mb => ({ don_vi: moi, bang: mb })),
+          { onConflict: 'don_vi,bang', ignoreDuplicates: true }
+        );
+      if (upErr && !this._laLoiChuaCoBang(upErr)) throw upErr;
+    }
+    const { error: delErr } = await sb
+      .from(CONFIG.BANG.PHAN_QUYEN_DON_VI)
+      .delete()
+      .eq('don_vi', cu);
+    if (delErr && !this._laLoiChuaCoBang(delErr)) throw delErr;
+  },
+
+  // ── KHÓA PHIÊN NHẬP LIỆU ĐỘC QUYỀN THEO ĐƠN VỊ ─────────
+  async dangKyPhienNhap(donVi, taiKhoanId, hoTen, phienId) {
+    const dv = String(donVi || '').trim();
+    if (!dv || !phienId) return { duoc_nhap: true };
+    const { data, error } = await sb.rpc('dang_ky_phien_nhap', {
+      p_don_vi: dv,
+      p_tai_khoan_id: taiKhoanId,
+      p_ho_ten: String(hoTen || dv).trim(),
+      p_phien_id: phienId,
+      p_het_han_giay: CONFIG.PHIEN_HET_HAN_GIAY || 180,
+    });
+    if (error) {
+      if (this._laLoiChuaCoBang(error)) return { duoc_nhap: true, chua_cai_sql: true };
+      throw error;
+    }
+    return (data && data[0]) || { duoc_nhap: true };
+  },
+
+  async kiemTraPhienNhap(donVi) {
+    const dv = String(donVi || '').trim();
+    if (!dv) return { dang_khoa: false };
+    const { data, error } = await sb.rpc('kiem_tra_phien_nhap', {
+      p_don_vi: dv,
+      p_het_han_giay: CONFIG.PHIEN_HET_HAN_GIAY || 180,
+    });
+    if (error) {
+      if (this._laLoiChuaCoBang(error)) return { dang_khoa: false, chua_cai_sql: true };
+      throw error;
+    }
+    return (data && data[0]) || { dang_khoa: false };
+  },
+
+  async giaHanPhienNhap(donVi, phienId) {
+    const dv = String(donVi || '').trim();
+    if (!dv || !phienId) return { con_hieu_luc: false };
+    const { data, error } = await sb.rpc('gia_han_phien_nhap', {
+      p_don_vi: dv,
+      p_phien_id: phienId,
+    });
+    if (error) {
+      if (this._laLoiChuaCoBang(error)) return { con_hieu_luc: true, chua_cai_sql: true };
+      throw error;
+    }
+    return (data && data[0]) || { con_hieu_luc: false };
+  },
+
+  async huyPhienNhap(donVi, phienId = null) {
+    const dv = String(donVi || '').trim();
+    if (!dv) return;
+    const { error } = await sb.rpc('huy_phien_nhap', {
+      p_don_vi: dv,
+      p_phien_id: phienId || null,
+    });
+    if (error && !this._laLoiChuaCoBang(error)) throw error;
+  },
+
+  async layTatCaPhienNhap() {
+    if (!CONFIG.BANG.PHIEN_NHAP) return { rows: [], chuaCoBang: true };
+    const { data, error } = await sb
+      .from(CONFIG.BANG.PHIEN_NHAP)
+      .select('*');
+    if (error) {
+      if (this._laLoiChuaCoBang(error)) return { rows: [], chuaCoBang: true };
+      throw error;
+    }
+    return { rows: data || [], chuaCoBang: false };
   },
 };

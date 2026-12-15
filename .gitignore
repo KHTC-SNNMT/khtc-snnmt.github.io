@@ -1,0 +1,17 @@
+# Mặc định bỏ qua toàn bộ file/thư mục nội bộ (SQL, Excel, tài liệu, backup...)
+# để tránh vô tình đẩy dữ liệu không công khai lên GitHub Pages.
+*
+
+# Chỉ cho phép đồng bộ các file mã nguồn web công khai sau:
+# (Khi thêm file web công khai mới, thêm 1 dòng !ten_file ở dưới)
+!.gitignore
+!README.md
+!index.html
+!admin.html
+!xembaocao.html
+!config.js
+!config.example.js
+!db.js
+!utils.js
+!congthuc.js
+!gantt.js
